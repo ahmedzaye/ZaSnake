@@ -1,6 +1,7 @@
 package com.ahmedzayed.zasnake.billing
 
 import android.app.Activity
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -300,14 +301,17 @@ class CoinPriceCatalog(
         }
     }
 
-    fun canBuy(productId: String): Boolean =
+    fun canBuy(productId: String): Boolean {
+        // Diagnostic only: report readiness booleans, never auth/purchase tokens.
+        Log.i("ZaBilling", "closed=$closed staging=$stagingEnabled ready=${client.isReady} session=$sessionValid hash=${accountHash != null} checkout=$checkoutReady legacy=$legacyOwnershipReady processing=$processing offer=${productDetails.keys}")
         // Checkout needs a valid Play Games session and Play's product offer,
         // NOT an already-enabled paid-item wallet. Wallet spending has a
         // separate server kill switch and must not deadlock first-time purchases.
-        !closed && stagingEnabled && client.isReady && sessionValid &&
+        return !closed && stagingEnabled && client.isReady && sessionValid &&
             accountHash != null && checkoutReady && legacyOwnershipReady && !processing &&
             productDetails[productId]?.oneTimePurchaseOfferDetailsList
                 ?.firstOrNull()?.offerToken?.isNotBlank() == true
+    }
 
     fun buy(productId: String) {
         if (!canBuy(productId)) return
