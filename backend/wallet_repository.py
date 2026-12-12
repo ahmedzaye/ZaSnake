@@ -1,8 +1,7 @@
 """Staging-only Firestore persistence for server-verified paid-coin ledger.
 
-NOT linked to live endpoints yet. `credit_verified_purchase` must be called only
-AFTER Play purchase validation and successful consumption are confirmed, and in
-the same transaction that finalizes the verified purchase document.
+The legacy helper entrypoints require an already committed, verified purchase
+record for every credited grant. They are not mobile-facing HTTP endpoints.
 
 Never accept a wallet balance or coin amount directly from the Android client.
 This wallet is deliberately isolated from the existing local/free-coin economy.
@@ -75,10 +74,12 @@ def _doc_for(state: WalletState) -> dict:
     }
 
 
-@firestore.transactional
-def _apply(transaction, wallet_ref, change: Callable[[WalletState], WalletState]):
+def _apply_impl(transaction, wallet_ref, change: Callable[[WalletState], WalletState], verify=None):
     snapshot = wallet_ref.get(transaction=transaction)
     state = _state_from_document(snapshot.to_dict() if snapshot.exists else None)
+    # Verify ledger evidence inside the same transaction, before any wallet write.
+    if verify is not None:
+        verify(transaction, state)
     result = change(state)
     # A transaction retries safely because the changes are deterministic and
     # each operation is idempotent by a stable purchase or item identifier.
@@ -87,33 +88,72 @@ def _apply(transaction, wallet_ref, change: Callable[[WalletState], WalletState]
     return result
 
 
-def _run(db, player_id: str, change: Callable[[WalletState], WalletState]):
+@firestore.transactional
+def _apply(transaction, wallet_ref, change: Callable[[WalletState], WalletState], verify=None):
+    return _apply_impl(transaction, wallet_ref, change, verify)
+
+
+def _run(db, player_id: str, change: Callable[[WalletState], WalletState], verify=None):
     wallet_ref = db.collection("paid_wallets_v1").document(_player_key(player_id))
-    return _apply(db.transaction(), wallet_ref, change)
+    return _apply(db.transaction(), wallet_ref, change, verify)
+
+
+def _require_verified_grants(transaction, db, player_id: str, state: WalletState,
+                             new_grant: tuple[str, int] | None = None) -> None:
+    """Only settled, non-forged, same-player purchase rows can fund paid coins.
+
+    Validate ALL grants during spending so one legitimate purchase cannot be used
+    as cover for an unrelated unverified grant in the same wallet.
+    """
+    account_hash = _player_key(player_id)
+    grants = dict(state.grants)
+    if new_grant is not None:
+        digest, amount = new_grant
+        grants[digest] = amount
+    for digest, amount in grants.items():
+        if (not isinstance(digest, str) or len(digest) != 64 or
+                any(ch not in "0123456789abcdef" for ch in digest) or
+                type(amount) is not int or amount not in (1000, 2000, 4000)):
+            raise WalletError("purchase_not_verified")
+        snapshot = db.collection("purchases").document(digest).get(transaction=transaction)
+        record = snapshot.to_dict() if snapshot.exists else None
+        revoked = state.revoked.get(digest, 0)
+        expected_status = "revoked" if revoked == amount else "consumed"
+        if (not isinstance(record, dict) or
+                record.get("playerId") != player_id or
+                record.get("accountId") != account_hash or
+                record.get("productId") != f"zasnake_coins_{amount}" or
+                record.get("coins") != amount or
+                record.get("status") != expected_status or
+                not record.get("walletCreditedAt") or
+                record.get("revokedCoins", 0) != revoked):
+            raise WalletError("purchase_not_verified")
 
 
 def credit_verified_purchase(db, player_id: str, purchase_digest: str, coins: int):
-    """Called only from trusted Play validation/consumption; not a public HTTP API.
+    """Backfill only a purchase already verified, consumed and settled in the ledger.
 
-    IMPORTANT: When integrated, update the purchase ledger's consumed state in
-    this SAME Firestore transaction, or a crash may leave inconsistent ledgers.
-    This standalone function is for schema review/isolated testing only.
+    Never used to authorize a fresh Play receipt; the HTTP claim route instead
+    performs live Play verification and atomic purchase settlement.
     """
     if (not isinstance(purchase_digest, str) or len(purchase_digest) != 64 or
             any(ch not in "0123456789abcdef" for ch in purchase_digest)):
         raise WalletError("invalid_purchase_digest")
-    return _run(db, player_id, lambda s: credit(s, purchase_digest, coins))
+    return _run(db, player_id, lambda s: credit(s, purchase_digest, coins),
+                lambda txn, s: _require_verified_grants(
+                    txn, db, player_id, s, (purchase_digest, coins)))
 
 
 def spend_verified_item(db, player_id: str, item_id: str):
-    """Future only: require authenticated player, item ownership migration,
-    and exclusive server-authoritative coin spending across ALL game coins.
-    Do not expose this until the existing free/local currency is reconciled.
+    """Future only. Require ledger proof for every paid grant before any spend.
+
+    This entrypoint does not replace the production legacy-ownership veto.
     """
     if item_id not in PREMIUM_ITEM_PRICES:
         raise WalletError("unknown_item")
     return _run(db, player_id,
-                lambda s: spend(s, "item:" + item_id, PREMIUM_ITEM_PRICES[item_id]))
+                lambda s: spend(s, "item:" + item_id, PREMIUM_ITEM_PRICES[item_id]),
+                lambda txn, s: _require_verified_grants(txn, db, player_id, s))
 
 
 def revoke_purchase(db, player_id: str, purchase_digest: str, total_revoked_coins: int):
