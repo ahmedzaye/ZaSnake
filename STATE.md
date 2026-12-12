@@ -67,6 +67,8 @@
 - Production endpoint and backend topology: **planning only**; no Production billing/gateway provisioned or financial flags changed.
 - User's Post-launch list is a deferral, not an instruction to implement those items before this release.
 
+- **Play Console UI language:** developer explicitly uses **Arabic Google Play Console**. All future Play Console navigation instructions must use **Arabic names exactly as shown** (e.g., `الاختبار والإصدار` → `سلامة التطبيق` → `توقيع التطبيق` → `شهادة مفتاح التحميل`); avoid English menu-path labels. Current publishing step remains comparing local AAB SHA-256 against **شهادة مفتاح التحميل** in Console. No Play upload completed.
+
 ## Safety / triggers
 - `main`'s `android-verify.yml` triggers on pushes; `backend-tester-verify.yml` push trigger targets the old feature branch. Finding 3 functional and documentation commits use `[skip ci]` to avoid assistant-triggered GitHub Actions; post-push CI status is not yet independently verified. External deployment triggers remain unverified.
 - Developer expressly authorized a **Staging-only 0%-traffic** Cloud Run revision, deployed as documented above. No rollout traffic change, Production deploy, Android release, Google Play publish, or global finance-flag change was reported. External deployment triggers remain unverified.
