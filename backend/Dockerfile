@@ -4,6 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 COPY main.py ./main.py
+COPY tester_checkout.py ./tester_checkout.py
 COPY purchase_validation.py ./purchase_validation.py
 COPY wallet_rules.py wallet_repository.py atomic_wallet_settlement.py paid_item_entitlements.py legacy_ownership.py ./
 # The same source image can be used for a separately configured, *manual*
