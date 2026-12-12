@@ -47,7 +47,7 @@ class PlayGamesBridge(
     fun hasChangedAccount(): Boolean = changedAccount
 
     private fun validateAccountBeforeSync(onResult: (Boolean) -> Unit) {
-        if (changedAccount || switchInProgress) {
+        if (switchInProgress) {
             onResult(false)
             return
         }
@@ -57,6 +57,10 @@ class PlayGamesBridge(
                     task.result?.playerId?.takeIf { it.isNotBlank() } else null
                 if (playerId == null) {
                     accountValidationFailureReason = "player_profile_" + apiFailure(task.exception)
+                    onResult(false)
+                    return@addOnCompleteListener
+                }
+                if (switchInProgress) {
                     onResult(false)
                     return@addOnCompleteListener
                 }
