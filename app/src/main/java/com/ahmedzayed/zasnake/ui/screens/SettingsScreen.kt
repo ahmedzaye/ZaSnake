@@ -280,13 +280,18 @@ internal fun SettingsScreen(
                                     !playGamesConfigured -> tx(lang, "pgs_config_needed")
                                     else -> (when (state.cloudStatus) {
                                     "account_changed" -> if (lang == "ar")
-                                        "تم اكتشاف حساب Google مختلف. أوقفنا المزامنة والشراء لحماية تقدم حسابك السابق. أعد اختيار الحساب القديم من إعدادات Google."
+                                        "تم رصد تغيير حساب Play Games. نحفظ بيانات الحساب القديم بشكل منفصل قبل التحويل التلقائي."
                                     else
-                                        "A different Google account was detected. Cloud sync and billing are blocked to protect the previous account's progress. Re-select the original account in Google settings."
+                                        "A Play Games account change was detected. The previous account's progress is being saved separately before switching."
                                     "account_change_pending" -> if (lang == "ar")
-                                        "تم إيقاف مزامنة Google والمدفوعات مؤقتًا. أغلق اللعبة بالكامل وأعد فتحها بعد تغيير حساب Play Games."
+                                        "مزامنة Google والشراء متوقفان مؤقتًا أثناء حفظ الحساب السابق. ستُعاد بداية اللعبة تلقائيًا."
                                     else
-                                        "Google sync and paid purchases are paused. Fully close and reopen the game after changing the Play Games account."
+                                        "Sync and checkout are paused while previous progress is saved. The game will restart automatically."
+                                    "account_change_failed" -> if (lang == "ar")
+                                        "تعذر حفظ بيانات الحساب قبل التبديل. لم تُحذف بياناتك؛ أعد المحاولة بعد انتهاء أي مزامنة."
+                                    else
+                                        "Could not safely save the previous account. No progress was deleted; retry after sync completes."
+                                    
                                     else -> cloudStatusLabel(state.cloudStatus, lang)
                                 })
                                 }, color = Muted, fontSize = 12.sp, lineHeight = 17.sp
@@ -352,13 +357,18 @@ internal fun SettingsScreen(
                             SettingHeading(tx(lang, "cloud_sync_title"), Icons.Rounded.CloudOff)
                             Text(if (playGamesAllowed) (when (state.cloudStatus) {
                                     "account_changed" -> if (lang == "ar")
-                                        "تم اكتشاف حساب Google مختلف. أوقفنا المزامنة والشراء لحماية تقدم حسابك السابق. أعد اختيار الحساب القديم من إعدادات Google."
+                                        "تم رصد تغيير حساب Play Games. نحفظ بيانات الحساب القديم بشكل منفصل قبل التحويل التلقائي."
                                     else
-                                        "A different Google account was detected. Cloud sync and billing are blocked to protect the previous account's progress. Re-select the original account in Google settings."
+                                        "A Play Games account change was detected. The previous account's progress is being saved separately before switching."
                                     "account_change_pending" -> if (lang == "ar")
-                                        "تم إيقاف مزامنة Google والمدفوعات مؤقتًا. أغلق اللعبة بالكامل وأعد فتحها بعد تغيير حساب Play Games."
+                                        "مزامنة Google والشراء متوقفان مؤقتًا أثناء حفظ الحساب السابق. ستُعاد بداية اللعبة تلقائيًا."
                                     else
-                                        "Google sync and paid purchases are paused. Fully close and reopen the game after changing the Play Games account."
+                                        "Sync and checkout are paused while previous progress is saved. The game will restart automatically."
+                                    "account_change_failed" -> if (lang == "ar")
+                                        "تعذر حفظ بيانات الحساب قبل التبديل. لم تُحذف بياناتك؛ أعد المحاولة بعد انتهاء أي مزامنة."
+                                    else
+                                        "Could not safely save the previous account. No progress was deleted; retry after sync completes."
+                                    
                                     else -> cloudStatusLabel(state.cloudStatus, lang)
                                 })
                                 else tx(lang, "pgs_child_local"),
