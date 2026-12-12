@@ -9,6 +9,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.ahmedzayed.zasnake.data.PlayerProfileFiles
 import com.ahmedzayed.zasnake.data.LocalStore
 import com.ahmedzayed.zasnake.data.CloudBundle
 import com.ahmedzayed.zasnake.data.decodeCloudBundle
@@ -56,8 +57,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class GameViewModel(application: Application) : AndroidViewModel(application) {
-    private val settingsRepository = SettingsRepository(application)
-    private val localStore = LocalStore(application)
+    private val profileFiles = PlayerProfileFiles(application.filesDir)
+    private val boundPlayerId = application.getSharedPreferences(
+        "za_snake_pgs_account_binding_v1", android.content.Context.MODE_PRIVATE
+    ).getString("bound_player_id", null)
+    private val activeProfileKey = boundPlayerId?.let(profileFiles::keyFor)
+    private val settingsRepository = SettingsRepository(application, activeProfileKey)
+    private val localStore = LocalStore(application, activeProfileKey)
+    private var profileSwitchInProgress = false
     private val mutableUiState = mutableStateOf(AppUiState())
     val uiState: State<AppUiState> = mutableUiState
     val engine = SnakeEngine()
@@ -99,6 +106,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
+            // On upgrade, existing legacy files/settings belong to the previously bound
+            // player. Copy before loading; never erase or move the originals.
+            if (boundPlayerId != null) {
+                withContext(Dispatchers.IO) { profileFiles.claimLegacyFor(boundPlayerId) }
+                settingsRepository.claimLegacySettingsForProfile()
+            }
             currentSettings = settingsRepository.settings.first()
             audio.applySettings(currentSettings)
             deviceId = settingsRepository.installationId()
@@ -199,6 +212,56 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             currentSettings = safeSettings
             mutableUiState.value = mutableUiState.value.copy(settings = safeSettings)
             viewModelScope.launch { settingsRepository.save(safeSettings) }
+        }
+    }
+
+    /**
+     * The bridge calls this BEFORE it binds a new Play Games player ID.
+     * Persist the outgoing profile in its own namespace, then let the bridge
+     * commit the new ID and restart the Activity with a fresh ViewModel.
+     * A failed save/migration must never switch the binding or discard data.
+     */
+    fun preparePlayGamesAccountSwitch(
+        previousId: String?, nextId: String, onPrepared: (Boolean) -> Unit
+    ) {
+        if (!mutableUiState.value.ready || profileSwitchInProgress || cloudSyncInProgress) {
+            onPrepared(false)
+            return
+        }
+        // A stale callback from a previous Activity/account must never relabel files.
+        if (previousId != boundPlayerId || nextId.isBlank() || nextId == previousId) {
+            onPrepared(false)
+            return
+        }
+        profileSwitchInProgress = true
+        setCloudStatus("account_change_pending")
+        viewModelScope.launch {
+            val prepared = runCatching {
+                if (deviceId.isNotBlank() && engine.snake.isNotEmpty() &&
+                    (!engine.isGameOver || engine.pendingCollision) &&
+                    mutableUiState.value.hasSavedGame) {
+                    engine.pause()
+                    // Save the last in-memory checkpoint directly before switching.
+                    localStore.saveGame(engine.toSnapshot(deviceId), forceReplace = true)
+                }
+                localStore.saveStats(currentStats)
+                settingsRepository.save(currentSettings)
+
+                // Legacy files belong only to the old bound player. On the first
+                // ever sign-in, the first authenticated player adopts the guest copy.
+                val owner = previousId ?: nextId
+                withContext(Dispatchers.IO) { profileFiles.claimLegacyFor(owner) }
+                SettingsRepository(getApplication(), profileFiles.keyFor(owner))
+                    .claimLegacySettingsForProfile()
+                true
+            }.getOrElse {
+                false // Fail closed. Local progress and the old binding remain intact.
+            }
+            if (!prepared) {
+                profileSwitchInProgress = false
+                setCloudStatus("account_change_failed")
+            }
+            onPrepared(prepared)
         }
     }
 
