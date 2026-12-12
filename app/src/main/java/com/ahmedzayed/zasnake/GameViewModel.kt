@@ -106,6 +106,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
+            try {
             // On upgrade, existing legacy files/settings belong to the previously bound
             // player. Copy before loading; never erase or move the originals.
             if (boundPlayerId != null) {
@@ -163,6 +164,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 newAchievementIds = unlocked.second
             )
             if (unlocked.second.isNotEmpty()) localStore.saveStats(currentStats)
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                // Keep the original files unchanged; never show an empty profile
+                // as though a failed legacy migration had succeeded.
+                mutableUiState.value = mutableUiState.value.copy(
+                    ready = false, cloudStatus = "profile_migration_failed"
+                )
+            }
         }
     }
 
@@ -244,6 +253,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     // Save the last in-memory checkpoint directly before switching.
                     localStore.saveGame(engine.toSnapshot(deviceId), forceReplace = true)
                 }
+                flushPlayTime()
                 localStore.saveStats(currentStats)
                 settingsRepository.save(currentSettings)
 
