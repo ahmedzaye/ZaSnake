@@ -109,7 +109,23 @@ class MainActivity : ComponentActivity() {
         val olderUser = decision.band != AgeBand.CHILD
         // Child mode is local-only until PGS usage is separately reviewed for Families.
         if (olderUser) runCatching { PlayGamesSdk.initialize(this) }
-        playGamesBridge = PlayGamesBridge(this, enabled = olderUser)
+        playGamesBridge = PlayGamesBridge(
+            this, enabled = olderUser,
+            prepareAccountSwitch = { previous, next, done ->
+                gameViewModel.preparePlayGamesAccountSwitch(previous, next, done)
+            },
+            onAccountSwitched = {
+                // Only after all old-profile writes and migration were committed.
+                // A new Activity gets a new ViewModel, local store and billing session.
+                runOnUiThread {
+                    val next = Intent(this, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                    }
+                    startActivity(next)
+                    finish()
+                }
+            }
+        )
         // No mobile-ads init, load or ad request in child mode.
         // This v4 update does not offer in-app purchases. Only debug builds
         // may inspect the future Billing staging UI; release never creates
