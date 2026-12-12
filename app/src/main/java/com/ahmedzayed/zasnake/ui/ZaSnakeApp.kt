@@ -363,7 +363,33 @@ fun ZaSnakeApp(
     ) {
         Surface(modifier = Modifier.fillMaxSize().safeDrawingPadding(), color = Bg, contentColor = PrimaryText) {
             if (!state.ready) {
-                SnakeLoadingScreen(background = Bg, snakeColor = Neon, motionEnabled = motionEnabled)
+                if (state.cloudStatus == "profile_migration_failed") {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            if (language == "ar") "تعذر تحميل تقدم اللاعب بأمان."
+                            else "Saved player progress could not be loaded safely.",
+                            color = PrimaryText, fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            if (language == "ar")
+                                "لم نحذف بياناتك القديمة. أغلق اللعبة وأعد فتحها بعد مراجعة مساحة التخزين. لا تمسح بيانات التطبيق."
+                            else
+                                "Your existing save was not deleted. Close and reopen the game after checking storage. Do not clear app data.",
+                            color = Muted, textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(18.dp))
+                        Button(onClick = onExitApp) {
+                            Text(if (language == "ar") "إغلاق اللعبة" else "Close game")
+                        }
+                    }
+                } else {
+                    SnakeLoadingScreen(background = Bg, snakeColor = Neon, motionEnabled = motionEnabled)
+                }
             } else {
                 Box(Modifier.fillMaxSize()) {
                     // Never double-compose a running board while switching pause/game-over states.
