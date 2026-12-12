@@ -251,7 +251,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 // ever sign-in, the first authenticated player adopts the guest copy.
                 val owner = previousId ?: nextId
                 withContext(Dispatchers.IO) { profileFiles.claimLegacyFor(owner) }
-                SettingsRepository(getApplication(), profileFiles.keyFor(owner))
+                SettingsRepository(getApplication<Application>(), profileFiles.keyFor(owner))
                     .claimLegacySettingsForProfile()
                 true
             }.getOrElse {
