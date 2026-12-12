@@ -102,6 +102,7 @@ internal fun SettingsScreen(
     onBack: () -> Unit,
     onSettingsChange: (AppSettings) -> Unit,
     onUpdatePlayerName: (String) -> Boolean,
+    onEditAge: () -> Unit,
     privacyOptionsRequired: Boolean,
     onPrivacyOptions: () -> Unit,
     playGamesAllowed: Boolean,
@@ -234,6 +235,24 @@ internal fun SettingsScreen(
                             Text(tx(lang, "player_name_local_hint"), color = Muted, fontSize = 12.sp)
                         }
                     }
+                    item {
+                        SettingsPanel {
+                            SettingHeading(
+                                if (lang == "ar") "بياناتي الشخصية والعمر" else "Personal details and age",
+                                Icons.Rounded.Person
+                            )
+                            Text(
+                                if (lang == "ar")
+                                    "تعديل الاسم متاح بالأعلى. لتصحيح تاريخ الميلاد، أعد إدخاله في شاشة التحقق من العمر. لا نحتفظ بتاريخ ميلادك الكامل."
+                                else
+                                    "Edit your local name above. To correct your birth date, enter it again on the age verification screen. Your full birth date is not stored.",
+                                color = Muted, fontSize = 12.sp, lineHeight = 17.sp
+                            )
+                            OutlinedButton(onClick = onEditAge) {
+                                Text(if (lang == "ar") "تصحيح العمر" else "Correct age")
+                            }
+                        }
+                    }
                     if (privacyOptionsRequired) {
                         item {
                             SettingsPanel {
@@ -259,11 +278,26 @@ internal fun SettingsScreen(
                                 when {
                                     !playGamesAllowed -> tx(lang, "pgs_child_local")
                                     !playGamesConfigured -> tx(lang, "pgs_config_needed")
+                                    else -> (when (state.cloudStatus) {
+                                    "account_changed" -> if (lang == "ar")
+                                        "تم رصد تغيير حساب Play Games. نحفظ بيانات الحساب القديم بشكل منفصل قبل التحويل التلقائي."
+                                    else
+                                        "A Play Games account change was detected. The previous account's progress is being saved separately before switching."
+                                    "account_change_pending" -> if (lang == "ar")
+                                        "مزامنة Google والشراء متوقفان مؤقتًا أثناء حفظ الحساب السابق. ستُعاد بداية اللعبة تلقائيًا."
+                                    else
+                                        "Sync and checkout are paused while previous progress is saved. The game will restart automatically."
+                                    "account_change_failed" -> if (lang == "ar")
+                                        "تعذر حفظ بيانات الحساب قبل التبديل. لم تُحذف بياناتك؛ أعد المحاولة بعد انتهاء أي مزامنة."
+                                    else
+                                        "Could not safely save the previous account. No progress was deleted; retry after sync completes."
+                                    
                                     else -> cloudStatusLabel(state.cloudStatus, lang)
+                                })
                                 }, color = Muted, fontSize = 12.sp, lineHeight = 17.sp
                             )
                             if (playGamesAllowed && playGamesConfigured &&
-                                state.cloudStatus !in listOf("checking", "syncing", "conflict")) {
+                                state.cloudStatus !in listOf("checking", "syncing", "conflict", "account_changed", "account_change_pending")) {
                                 OutlinedButton(onClick = onRequestPlayGamesSignIn) {
                                     Text(tx(lang, if (state.cloudStatus in listOf("synced", "connected", "sync_error"))
                                         "pgs_retry" else "pgs_connect"))
@@ -321,7 +355,22 @@ internal fun SettingsScreen(
                             }
                             HorizontalDivider(color = DividerColor)
                             SettingHeading(tx(lang, "cloud_sync_title"), Icons.Rounded.CloudOff)
-                            Text(if (playGamesAllowed) cloudStatusLabel(state.cloudStatus, lang)
+                            Text(if (playGamesAllowed) (when (state.cloudStatus) {
+                                    "account_changed" -> if (lang == "ar")
+                                        "تم رصد تغيير حساب Play Games. نحفظ بيانات الحساب القديم بشكل منفصل قبل التحويل التلقائي."
+                                    else
+                                        "A Play Games account change was detected. The previous account's progress is being saved separately before switching."
+                                    "account_change_pending" -> if (lang == "ar")
+                                        "مزامنة Google والشراء متوقفان مؤقتًا أثناء حفظ الحساب السابق. ستُعاد بداية اللعبة تلقائيًا."
+                                    else
+                                        "Sync and checkout are paused while previous progress is saved. The game will restart automatically."
+                                    "account_change_failed" -> if (lang == "ar")
+                                        "تعذر حفظ بيانات الحساب قبل التبديل. لم تُحذف بياناتك؛ أعد المحاولة بعد انتهاء أي مزامنة."
+                                    else
+                                        "Could not safely save the previous account. No progress was deleted; retry after sync completes."
+                                    
+                                    else -> cloudStatusLabel(state.cloudStatus, lang)
+                                })
                                 else tx(lang, "pgs_child_local"),
                                 color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
                             Text(tx(lang, "cloud_local_name"), color = Muted, fontSize = 11.sp)

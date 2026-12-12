@@ -47,94 +47,139 @@ import java.util.UUID
 
 private val Context.settingsDataStore by preferencesDataStore(name = "za_snake_settings")
 
-class SettingsRepository(private val context: Context) {
-    private object Keys {
-        val languageMode = stringPreferencesKey("language_mode")
-        val playerName = stringPreferencesKey("local_player_name")
-        val sound = booleanPreferencesKey("sound")
-        val sfxVolume = intPreferencesKey("sfx_volume")
-        val musicEnabled = booleanPreferencesKey("music_enabled")
-        val musicVolume = intPreferencesKey("music_volume")
-        val haptics = booleanPreferencesKey("haptics")
-        val difficulty = stringPreferencesKey("difficulty")
-        val walls = booleanPreferencesKey("walls")
-        val skin = stringPreferencesKey("skin")
-        val headStyle = stringPreferencesKey("head_style")
-        val bodyType = stringPreferencesKey("body_type")
-        val ownedBodies = stringPreferencesKey("owned_bodies")
-        val theme = stringPreferencesKey("game_theme")
-        val joystickLeft = booleanPreferencesKey("joystick_left_landscape")
-        val controlStyle = stringPreferencesKey("control_style")
-        val lastMode = stringPreferencesKey("last_mode")
-        val ownedSkins = stringPreferencesKey("owned_skins")
-        val ownedHeads = stringPreferencesKey("owned_heads")
-        val ownedThemes = stringPreferencesKey("owned_themes")
-        val installId = stringPreferencesKey("install_id")
+class SettingsRepository(private val context: Context, private val profileKey: String? = null) {
+    private class Keys(prefix: String) {
+        val languageMode = stringPreferencesKey(prefix + "language_mode")
+        val playerName = stringPreferencesKey(prefix + "local_player_name")
+        val sound = booleanPreferencesKey(prefix + "sound")
+        val sfxVolume = intPreferencesKey(prefix + "sfx_volume")
+        val musicEnabled = booleanPreferencesKey(prefix + "music_enabled")
+        val musicVolume = intPreferencesKey(prefix + "music_volume")
+        val haptics = booleanPreferencesKey(prefix + "haptics")
+        val difficulty = stringPreferencesKey(prefix + "difficulty")
+        val walls = booleanPreferencesKey(prefix + "walls")
+        val skin = stringPreferencesKey(prefix + "skin")
+        val headStyle = stringPreferencesKey(prefix + "head_style")
+        val bodyType = stringPreferencesKey(prefix + "body_type")
+        val ownedBodies = stringPreferencesKey(prefix + "owned_bodies")
+        val theme = stringPreferencesKey(prefix + "game_theme")
+        val joystickLeft = booleanPreferencesKey(prefix + "joystick_left_landscape")
+        val controlStyle = stringPreferencesKey(prefix + "control_style")
+        val lastMode = stringPreferencesKey(prefix + "last_mode")
+        val ownedSkins = stringPreferencesKey(prefix + "owned_skins")
+        val ownedHeads = stringPreferencesKey(prefix + "owned_heads")
+        val ownedThemes = stringPreferencesKey(prefix + "owned_themes")
+        val installId = stringPreferencesKey(prefix + "install_id")
+    }
+
+    init {
+        require(profileKey == null || profileKey.matches(Regex("[0-9a-f]{64}"))) {
+            "invalid_profile_key"
+        }
+    }
+
+    private val keys = Keys(profileKey?.let { "pgs_${it}_" } ?: "")
+    private val legacyKeys = Keys("")
+    private val legacyOwnerKey = stringPreferencesKey("legacy_settings_owner_v1")
+
+    /** Copy prior on-device settings for their original player; never erase originals. */
+    suspend fun claimLegacySettingsForProfile() {
+        val ownerKey = profileKey ?: return
+        context.settingsDataStore.edit { p ->
+            val previousOwner = p[legacyOwnerKey]
+            if (previousOwner != null && previousOwner != ownerKey) return@edit
+            if (previousOwner == null) p[legacyOwnerKey] = ownerKey
+            fun <T> copy(old: androidx.datastore.preferences.core.Preferences.Key<T>,
+                         target: androidx.datastore.preferences.core.Preferences.Key<T>) {
+                if (p[target] == null) p[old]?.let { p[target] = it }
+            }
+            copy(legacyKeys.languageMode, keys.languageMode)
+            copy(legacyKeys.playerName, keys.playerName)
+            copy(legacyKeys.sound, keys.sound)
+            copy(legacyKeys.sfxVolume, keys.sfxVolume)
+            copy(legacyKeys.musicEnabled, keys.musicEnabled)
+            copy(legacyKeys.musicVolume, keys.musicVolume)
+            copy(legacyKeys.haptics, keys.haptics)
+            copy(legacyKeys.difficulty, keys.difficulty)
+            copy(legacyKeys.walls, keys.walls)
+            copy(legacyKeys.skin, keys.skin)
+            copy(legacyKeys.headStyle, keys.headStyle)
+            copy(legacyKeys.bodyType, keys.bodyType)
+            copy(legacyKeys.ownedBodies, keys.ownedBodies)
+            copy(legacyKeys.theme, keys.theme)
+            copy(legacyKeys.joystickLeft, keys.joystickLeft)
+            copy(legacyKeys.controlStyle, keys.controlStyle)
+            copy(legacyKeys.lastMode, keys.lastMode)
+            copy(legacyKeys.ownedSkins, keys.ownedSkins)
+            copy(legacyKeys.ownedHeads, keys.ownedHeads)
+            copy(legacyKeys.ownedThemes, keys.ownedThemes)
+        }
     }
 
     val settings: Flow<AppSettings> = context.settingsDataStore.data.map { p ->
         AppSettings(
             // The old language field was device-only; start existing players in automatic mode.
-            language = DeviceLanguage.resolve(p[Keys.languageMode], DeviceLanguage.fromLocale(context.resources.configuration.locales[0])),
-            languageMode = DeviceLanguage.normalizePreference(p[Keys.languageMode]),
-            playerName = PlayerNamePolicy.restored(p[Keys.playerName]),
-            soundEnabled = p[Keys.sound] ?: true,
-            sfxVolume = (p[Keys.sfxVolume] ?: 70).coerceIn(0, 100),
-            musicEnabled = p[Keys.musicEnabled] ?: true,
-            musicVolume = (p[Keys.musicVolume] ?: 25).coerceIn(0, 100),
-            hapticsEnabled = p[Keys.haptics] ?: true,
-            difficulty = Difficulty.fromKey(p[Keys.difficulty]),
-            wallsEnabled = p[Keys.walls] ?: true,
-            skin = SnakeSkin.fromKey(p[Keys.skin]),
-            headStyle = SnakeHeadStyle.fromKey(p[Keys.headStyle]),
-            bodyType = SnakeBodyType.fromKey(p[Keys.bodyType]),
-            ownedBodyKeys = (p[Keys.ownedBodies] ?: "").split(",").filter(String::isNotBlank).toSet() + FREE_BODY_KEYS,
-            theme = GameTheme.fromKey(p[Keys.theme]),
-            joystickLeftLandscape = p[Keys.joystickLeft] ?: false,
-            controlStyle = ControlStyle.fromKey(p[Keys.controlStyle]),
-            lastMode = GameMode.fromKey(p[Keys.lastMode]),
-            ownedSkinKeys = restoredOwnedSkinKeys(p[Keys.ownedSkins], p[Keys.skin]),
-            ownedHeadKeys = (p[Keys.ownedHeads] ?: "").split(",").filter(String::isNotBlank).toSet() + FREE_HEAD_KEYS,
-            ownedThemeKeys = (p[Keys.ownedThemes] ?: "").split(",").filter(String::isNotBlank).toSet() + FREE_THEME_KEYS
+            language = DeviceLanguage.resolve(p[keys.languageMode], DeviceLanguage.fromLocale(context.resources.configuration.locales[0])),
+            languageMode = DeviceLanguage.normalizePreference(p[keys.languageMode]),
+            playerName = PlayerNamePolicy.restored(p[keys.playerName]),
+            soundEnabled = p[keys.sound] ?: true,
+            sfxVolume = (p[keys.sfxVolume] ?: 70).coerceIn(0, 100),
+            musicEnabled = p[keys.musicEnabled] ?: true,
+            musicVolume = (p[keys.musicVolume] ?: 25).coerceIn(0, 100),
+            hapticsEnabled = p[keys.haptics] ?: true,
+            difficulty = Difficulty.fromKey(p[keys.difficulty]),
+            wallsEnabled = p[keys.walls] ?: true,
+            skin = SnakeSkin.fromKey(p[keys.skin]),
+            headStyle = SnakeHeadStyle.fromKey(p[keys.headStyle]),
+            bodyType = SnakeBodyType.fromKey(p[keys.bodyType]),
+            ownedBodyKeys = (p[keys.ownedBodies] ?: "").split(",").filter(String::isNotBlank).toSet() + FREE_BODY_KEYS,
+            theme = GameTheme.fromKey(p[keys.theme]),
+            joystickLeftLandscape = p[keys.joystickLeft] ?: false,
+            controlStyle = ControlStyle.fromKey(p[keys.controlStyle]),
+            lastMode = GameMode.fromKey(p[keys.lastMode]),
+            ownedSkinKeys = restoredOwnedSkinKeys(p[keys.ownedSkins], p[keys.skin]),
+            ownedHeadKeys = (p[keys.ownedHeads] ?: "").split(",").filter(String::isNotBlank).toSet() + FREE_HEAD_KEYS,
+            ownedThemeKeys = (p[keys.ownedThemes] ?: "").split(",").filter(String::isNotBlank).toSet() + FREE_THEME_KEYS
         )
     }
 
     suspend fun save(settings: AppSettings) {
         context.settingsDataStore.edit { p ->
-            p[Keys.languageMode] = DeviceLanguage.normalizePreference(settings.languageMode)
-            p[Keys.playerName] = PlayerNamePolicy.restored(settings.playerName)
-            p[Keys.sound] = settings.soundEnabled
-            p[Keys.sfxVolume] = settings.sfxVolume.coerceIn(0, 100)
-            p[Keys.musicEnabled] = settings.musicEnabled
-            p[Keys.musicVolume] = settings.musicVolume.coerceIn(0, 100)
-            p[Keys.haptics] = settings.hapticsEnabled
-            p[Keys.difficulty] = settings.difficulty.key
-            p[Keys.walls] = settings.wallsEnabled
-            p[Keys.skin] = settings.skin.key
-            p[Keys.headStyle] = settings.headStyle.key
-            p[Keys.bodyType] = settings.bodyType.key
-            p[Keys.ownedBodies] = (settings.ownedBodyKeys + FREE_BODY_KEYS).joinToString(",")
-            p[Keys.theme] = settings.theme.key
-            p[Keys.joystickLeft] = settings.joystickLeftLandscape
-            p[Keys.controlStyle] = settings.controlStyle.key
-            p[Keys.lastMode] = settings.lastMode.key
-            p[Keys.ownedSkins] = (settings.ownedSkinKeys + FREE_SKIN_KEYS).joinToString(",")
-            p[Keys.ownedHeads] = (settings.ownedHeadKeys + FREE_HEAD_KEYS).joinToString(",")
-            p[Keys.ownedThemes] = (settings.ownedThemeKeys + FREE_THEME_KEYS).joinToString(",")
+            p[keys.languageMode] = DeviceLanguage.normalizePreference(settings.languageMode)
+            p[keys.playerName] = PlayerNamePolicy.restored(settings.playerName)
+            p[keys.sound] = settings.soundEnabled
+            p[keys.sfxVolume] = settings.sfxVolume.coerceIn(0, 100)
+            p[keys.musicEnabled] = settings.musicEnabled
+            p[keys.musicVolume] = settings.musicVolume.coerceIn(0, 100)
+            p[keys.haptics] = settings.hapticsEnabled
+            p[keys.difficulty] = settings.difficulty.key
+            p[keys.walls] = settings.wallsEnabled
+            p[keys.skin] = settings.skin.key
+            p[keys.headStyle] = settings.headStyle.key
+            p[keys.bodyType] = settings.bodyType.key
+            p[keys.ownedBodies] = (settings.ownedBodyKeys + FREE_BODY_KEYS).joinToString(",")
+            p[keys.theme] = settings.theme.key
+            p[keys.joystickLeft] = settings.joystickLeftLandscape
+            p[keys.controlStyle] = settings.controlStyle.key
+            p[keys.lastMode] = settings.lastMode.key
+            p[keys.ownedSkins] = (settings.ownedSkinKeys + FREE_SKIN_KEYS).joinToString(",")
+            p[keys.ownedHeads] = (settings.ownedHeadKeys + FREE_HEAD_KEYS).joinToString(",")
+            p[keys.ownedThemes] = (settings.ownedThemeKeys + FREE_THEME_KEYS).joinToString(",")
         }
     }
 
     suspend fun installationId(): String {
-        val current = context.settingsDataStore.data.map { it[Keys.installId] }.first()
+        val current = context.settingsDataStore.data.map { it[legacyKeys.installId] }.first()
         if (!current.isNullOrBlank()) return current
         val generated = UUID.randomUUID().toString()
-        context.settingsDataStore.edit { it[Keys.installId] = generated }
+        context.settingsDataStore.edit { it[legacyKeys.installId] = generated }
         return generated
     }
 }
 
-class LocalStore(context: Context) {
-    private val saveDirectory = File(context.filesDir, "za_snake")
+class LocalStore(context: Context, profileKey: String? = null) {
+    private val saveDirectory = if (profileKey == null) File(context.filesDir, "za_snake")
+        else PlayerProfileFiles(context.filesDir).directoryForKey(profileKey)
     private val gameFile = AtomicFile(File(saveDirectory, "current_round.json"))
     private val statsFile = AtomicFile(File(saveDirectory, "player_stats.json"))
     private val tombstoneFile = AtomicFile(File(saveDirectory, "round_tombstone.json"))
@@ -145,14 +190,19 @@ class LocalStore(context: Context) {
     suspend fun saveGame(snapshot: GameSnapshot, forceReplace: Boolean = false) = withContext(Dispatchers.IO) {
         gameMutex.withLock {
             // Delayed coroutine writes must not replace a newer checkpoint after a new round starts.
-            val existing = try { decodeSnapshot(readAtomic(gameFile)) } catch (_: Exception) { null }
+            val existing = try {
+                decodeSnapshot(readAtomic(gameFile)) ?: error("invalid_saved_round")
+            } catch (_: FileNotFoundException) { null }
             if (!forceReplace && existing != null && existing.savedAtEpochMs > snapshot.savedAtEpochMs) return@withLock
             saveAtomic(gameFile, encodeSnapshot(snapshot))
         }
     }
 
     suspend fun loadGame(): GameSnapshot? = withContext(Dispatchers.IO) {
-        gameMutex.withLock { try { decodeSnapshot(readAtomic(gameFile)) } catch (_: Exception) { null } }
+        gameMutex.withLock {
+            try { decodeSnapshot(readAtomic(gameFile)) ?: error("invalid_saved_round") }
+            catch (_: FileNotFoundException) { null }
+        }
     }
 
     suspend fun clearGame(expectedSessionId: String? = null) = withContext(Dispatchers.IO) {
@@ -172,25 +222,34 @@ class LocalStore(context: Context) {
     suspend fun saveStats(stats: PlayerStats) = withContext(Dispatchers.IO) {
         statsMutex.withLock {
             // Stats are monotonic: merging on write protects against out-of-order async saves.
-            val existing = try { decodeStats(readAtomic(statsFile)) } catch (_: Exception) { PlayerStats() }
+            val existing = try { decodeStats(readAtomic(statsFile)) }
+                catch (_: FileNotFoundException) { PlayerStats() }
             saveAtomic(statsFile, encodeStats(existing.merge(stats)))
         }
     }
 
     suspend fun loadStats(): PlayerStats = withContext(Dispatchers.IO) {
-        statsMutex.withLock { try { decodeStats(readAtomic(statsFile)) } catch (_: Exception) { PlayerStats() } }
+        statsMutex.withLock {
+            try { decodeStats(readAtomic(statsFile)) }
+            catch (_: FileNotFoundException) { PlayerStats() }
+        }
     }
 
     suspend fun saveRoundTombstone(tombstone: RoundTombstone) = withContext(Dispatchers.IO) {
         tombstoneMutex.withLock {
-            val existing = try { decodeTombstone(readAtomic(tombstoneFile)) } catch (_: Exception) { null }
+            val existing = try {
+                decodeTombstone(readAtomic(tombstoneFile)) ?: error("invalid_round_tombstone")
+            } catch (_: FileNotFoundException) { null }
             val chosen = if (existing == null || tombstone.completedAtEpochMs >= existing.completedAtEpochMs) tombstone else existing
             saveAtomic(tombstoneFile, encodeTombstone(chosen))
         }
     }
 
     suspend fun loadRoundTombstone(): RoundTombstone? = withContext(Dispatchers.IO) {
-        tombstoneMutex.withLock { try { decodeTombstone(readAtomic(tombstoneFile)) } catch (_: Exception) { null } }
+        tombstoneMutex.withLock {
+            try { decodeTombstone(readAtomic(tombstoneFile)) ?: error("invalid_round_tombstone") }
+            catch (_: FileNotFoundException) { null }
+        }
     }
 
     private fun saveAtomic(file: AtomicFile, text: String) {

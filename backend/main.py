@@ -19,8 +19,10 @@ import requests
 from purchase_validation import validate_product_purchase_v2, PurchaseValidationError
 from atomic_wallet_settlement import finalize_consumed_purchase, current_net_grants
 from paid_item_entitlements import purchase_paid_item_staging, paid_item_wallet_snapshot_staging
+from legacy_ownership import register_legacy_veto, legacy_registered
 from wallet_repository import PREMIUM_ITEM_PRICES
 from wallet_rules import WalletError
+from tester_checkout import tester_allowed, tester_window_open
 
 app = Flask(__name__)
 db = firestore.Client()
@@ -32,6 +34,10 @@ SCOPES = ["https://www.googleapis.com/auth/androidpublisher"]
 # Explicitly off by default. Enabling requires refund reconciliation, server
 # authoritative spending, account migration, load tests and abuse controls.
 ATOMIC_BILLING_ENABLED = os.environ.get("ATOMIC_BILLING_ENABLED", "false").lower() == "true"
+# Independent checkout permission. Operators enable this only after Play API
+# permissions, App Check, claim/consume and refund reconciliation pass E2E.
+# Existing purchased tokens can still be claimed if checkout is paused.
+CHECKOUT_VERIFIED_ENABLED = os.environ.get("CHECKOUT_VERIFIED_ENABLED", "false").lower() == "true"
 # Additional independent kill switches. Never enable until legacy ownership is
 # reconciled and refund/RTDN recovery plus abuse controls are operational.
 PAID_SPENDING_ENABLED = os.environ.get("PAID_SPENDING_ENABLED", "false").lower() == "true"
@@ -41,6 +47,24 @@ LEGACY_OWNERSHIP_RECONCILED = os.environ.get("LEGACY_OWNERSHIP_RECONCILED", "fal
 def paid_spending_ready():
     return (ATOMIC_BILLING_ENABLED and PAID_SPENDING_ENABLED
             and LEGACY_OWNERSHIP_RECONCILED)
+
+
+def _tester_only_window_open():
+    """A separate time-limited test exception; never infer global reconciliation."""
+    return (not (ATOMIC_BILLING_ENABLED or CHECKOUT_VERIFIED_ENABLED
+                 or PAID_SPENDING_ENABLED or LEGACY_OWNERSHIP_RECONCILED)
+            and tester_window_open())
+
+
+def _paid_gate_open(globally_ready):
+    # Preserve the original fail-fast behavior when no tester window is open.
+    return globally_ready or _tester_only_window_open()
+
+
+def _player_paid_gate_open(globally_ready, player_id):
+    # Play Games player_id comes from the verified server-side OAuth exchange.
+    return globally_ready or (_tester_only_window_open() and
+                              tester_allowed(player_id))
 
 
 def failure(code, status):
@@ -116,13 +140,40 @@ def create_session():
                     "expiresInSeconds": 3600})
 
 
-@app.get("/grants")
-def grants():
-    if not ATOMIC_BILLING_ENABLED:
+@app.get("/checkout-ready")
+def checkout_ready():
+    """Fail closed until Play verification and the checkout operator switch pass.
+
+    Wallet spending has a separate kill switch. Checkout is enabled only after
+    Play API credentials, App Check, claim/consume and refund monitoring work.
+    """
+    # Never accept a cash purchase while the cosmetic wallet is unusable.
+    # Existing purchases can still be claimed during an emergency spending pause.
+    globally_ready = CHECKOUT_VERIFIED_ENABLED and paid_spending_ready()
+    if not _paid_gate_open(globally_ready):
         return failure("billing_disabled", 503)
     player_id = session_player()
     if not player_id:
         return failure("not_authenticated", 401)
+    if not _player_paid_gate_open(globally_ready, player_id):
+        return failure("billing_disabled", 503)
+    try:
+        if not legacy_registered(db, player_id):
+            return failure("legacy_sync_required", 409)
+    except Exception:
+        return failure("legacy_ownership_unavailable", 503)
+    return jsonify({"checkoutReady": True})
+
+
+@app.get("/grants")
+def grants():
+    if not _paid_gate_open(ATOMIC_BILLING_ENABLED):
+        return failure("billing_disabled", 503)
+    player_id = session_player()
+    if not player_id:
+        return failure("not_authenticated", 401)
+    if not _player_paid_gate_open(ATOMIC_BILLING_ENABLED, player_id):
+        return failure("billing_disabled", 503)
     # Wallet is server-stored. No grants are accepted from local/cloud saves.
     try:
         values = current_net_grants(db, player_id)
@@ -148,11 +199,13 @@ def reserve_once(transaction, ref, player_id, product_id, coins, account_id):
 
 @app.post("/claim")
 def claim():
-    if not ATOMIC_BILLING_ENABLED:
+    if not _paid_gate_open(ATOMIC_BILLING_ENABLED):
         return failure("billing_disabled", 503)
     player_id = session_player()
     if not player_id:
         return failure("not_authenticated", 401)
+    if not _player_paid_gate_open(ATOMIC_BILLING_ENABLED, player_id):
+        return failure("billing_disabled", 503)
     payload = request.get_json(silent=True) or {}
     if not isinstance(payload, dict):
         return failure("invalid_purchase", 400)
@@ -225,6 +278,26 @@ def claim():
 
 
 
+@app.post("/legacy-ownership")
+def register_legacy_ownership():
+    """Authenticated, additive spend veto; reports cannot grant paid items."""
+    player_id = session_player()
+    if not player_id:
+        return failure("not_authenticated", 401)
+    if not request.is_json:
+        return failure("json_required", 415)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or set(payload) != {"ownedItemIds"}:
+        return failure("invalid_legacy_ownership", 400)
+    try:
+        result = register_legacy_veto(db, player_id, payload["ownedItemIds"])
+    except WalletError:
+        return failure("invalid_legacy_ownership", 400)
+    except Exception:
+        return failure("legacy_ownership_unavailable", 503)
+    return jsonify(result)
+
+
 @app.get("/paid-wallet")
 def paid_wallet():
     """Authenticated read of *paid-only* wallet, NOT the local earned coin balance.
@@ -232,11 +305,14 @@ def paid_wallet():
     No mobile Gateway route exists yet. This endpoint is closed unless all
     explicit readiness flags are present.
     """
-    if not paid_spending_ready():
+    global_spending = paid_spending_ready()
+    if not _paid_gate_open(global_spending):
         return failure("paid_spending_disabled", 503)
     player_id = session_player()
     if not player_id:
         return failure("not_authenticated", 401)
+    if not _player_paid_gate_open(global_spending, player_id):
+        return failure("paid_spending_disabled", 503)
     try:
         snapshot = paid_item_wallet_snapshot_staging(db, player_id)
     except (WalletError, Exception):
@@ -251,11 +327,14 @@ def purchase_paid_wallet_item():
     A migration decision is required before enabling: the backend cannot know
     what a player already bought with local/free coins on previous devices.
     """
-    if not paid_spending_ready():
+    global_spending = paid_spending_ready()
+    if not _paid_gate_open(global_spending):
         return failure("paid_spending_disabled", 503)
     player_id = session_player()
     if not player_id:
         return failure("not_authenticated", 401)
+    if not _player_paid_gate_open(global_spending, player_id):
+        return failure("paid_spending_disabled", 503)
     if not request.is_json:
         return failure("json_required", 415)
     payload = request.get_json(silent=True)
@@ -267,6 +346,10 @@ def purchase_paid_wallet_item():
     try:
         result = purchase_paid_item_staging(db, player_id, item_id)
     except WalletError as error:
+        if str(error) == "already_owned_legacy":
+            return failure("already_owned_legacy", 409)
+        if str(error) == "legacy_sync_required":
+            return failure("legacy_sync_required", 409)
         if str(error) == "insufficient_funds":
             return failure("insufficient_paid_balance", 409)
         return failure("paid_item_unavailable", 409)
