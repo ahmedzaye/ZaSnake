@@ -26,9 +26,9 @@ class PlayGamesBridge(
 ) {
     private var pendingConflict: SnapshotsClient.SnapshotConflict? = null
     private val snapshotName = "za_snake_progress_v1"
-    // LOCAL guard only. Player IDs from Android are never trusted by the billing
-    // backend. Reject an account change before mixing legacy device data into
-    // another Play Games Saved Games profile.
+    // LOCAL guard only: PGS player IDs are never trusted by the billing backend.
+    // Changed accounts are checkpointed into independent local profiles before
+    // rebinding and restarting; never merge one player's data into another.
     private val accountBinding = activity.getSharedPreferences(
         "za_snake_pgs_account_binding_v1", Context.MODE_PRIVATE
     )
