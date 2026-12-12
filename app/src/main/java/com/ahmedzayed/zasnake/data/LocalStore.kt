@@ -190,14 +190,19 @@ class LocalStore(context: Context, profileKey: String? = null) {
     suspend fun saveGame(snapshot: GameSnapshot, forceReplace: Boolean = false) = withContext(Dispatchers.IO) {
         gameMutex.withLock {
             // Delayed coroutine writes must not replace a newer checkpoint after a new round starts.
-            val existing = try { decodeSnapshot(readAtomic(gameFile)) } catch (_: Exception) { null }
+            val existing = try {
+                decodeSnapshot(readAtomic(gameFile)) ?: error("invalid_saved_round")
+            } catch (_: FileNotFoundException) { null }
             if (!forceReplace && existing != null && existing.savedAtEpochMs > snapshot.savedAtEpochMs) return@withLock
             saveAtomic(gameFile, encodeSnapshot(snapshot))
         }
     }
 
     suspend fun loadGame(): GameSnapshot? = withContext(Dispatchers.IO) {
-        gameMutex.withLock { try { decodeSnapshot(readAtomic(gameFile)) } catch (_: Exception) { null } }
+        gameMutex.withLock {
+            try { decodeSnapshot(readAtomic(gameFile)) ?: error("invalid_saved_round") }
+            catch (_: FileNotFoundException) { null }
+        }
     }
 
     suspend fun clearGame(expectedSessionId: String? = null) = withContext(Dispatchers.IO) {
@@ -217,25 +222,34 @@ class LocalStore(context: Context, profileKey: String? = null) {
     suspend fun saveStats(stats: PlayerStats) = withContext(Dispatchers.IO) {
         statsMutex.withLock {
             // Stats are monotonic: merging on write protects against out-of-order async saves.
-            val existing = try { decodeStats(readAtomic(statsFile)) } catch (_: Exception) { PlayerStats() }
+            val existing = try { decodeStats(readAtomic(statsFile)) }
+                catch (_: FileNotFoundException) { PlayerStats() }
             saveAtomic(statsFile, encodeStats(existing.merge(stats)))
         }
     }
 
     suspend fun loadStats(): PlayerStats = withContext(Dispatchers.IO) {
-        statsMutex.withLock { try { decodeStats(readAtomic(statsFile)) } catch (_: Exception) { PlayerStats() } }
+        statsMutex.withLock {
+            try { decodeStats(readAtomic(statsFile)) }
+            catch (_: FileNotFoundException) { PlayerStats() }
+        }
     }
 
     suspend fun saveRoundTombstone(tombstone: RoundTombstone) = withContext(Dispatchers.IO) {
         tombstoneMutex.withLock {
-            val existing = try { decodeTombstone(readAtomic(tombstoneFile)) } catch (_: Exception) { null }
+            val existing = try {
+                decodeTombstone(readAtomic(tombstoneFile)) ?: error("invalid_round_tombstone")
+            } catch (_: FileNotFoundException) { null }
             val chosen = if (existing == null || tombstone.completedAtEpochMs >= existing.completedAtEpochMs) tombstone else existing
             saveAtomic(tombstoneFile, encodeTombstone(chosen))
         }
     }
 
     suspend fun loadRoundTombstone(): RoundTombstone? = withContext(Dispatchers.IO) {
-        tombstoneMutex.withLock { try { decodeTombstone(readAtomic(tombstoneFile)) } catch (_: Exception) { null } }
+        tombstoneMutex.withLock {
+            try { decodeTombstone(readAtomic(tombstoneFile)) ?: error("invalid_round_tombstone") }
+            catch (_: FileNotFoundException) { null }
+        }
     }
 
     private fun saveAtomic(file: AtomicFile, text: String) {
