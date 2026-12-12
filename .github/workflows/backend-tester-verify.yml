@@ -1,0 +1,32 @@
+name: Billing backend verification (development)
+
+on:
+  push:
+    branches: [feature/activate-iap-v5]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend-tester-verify.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install backend requirements
+        run: python -m pip install -r backend/requirements.txt
+      - name: Compile backend Python files
+        run: python -m compileall -q backend
+      - name: Run mocked and pure unit tests (no live credentials/emulator)
+        working-directory: backend
+        env:
+          FIRESTORE_EMULATOR_HOST: ''
+          TESTER_CHECKOUT_ENABLED: 'false'
+        run: python -m unittest discover -s tests -p 'test_*.py' -v
