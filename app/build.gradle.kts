@@ -13,9 +13,9 @@ android {
         applicationId = "com.zayedart.zasnake"
         minSdk = 24
         targetSdk = 36
-        // First proposed public release. Increase if Play Console already has versionCode >= 3.
-        versionCode = 5
-        versionName = "1.0.2"
+        // Next candidate for Play release; verify code 6 is unused in Play Console.
+        versionCode = 6
+        versionName = "1.0.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
