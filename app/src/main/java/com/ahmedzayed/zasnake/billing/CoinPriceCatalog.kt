@@ -189,7 +189,7 @@ class CoinPriceCatalog(
     }
 
     private fun ensureSession() {
-        if (closed || !stagingEnabled || authBusy || sessionValid) return
+        if (closed || playGames.hasChangedAccount() || !stagingEnabled || authBusy || sessionValid) return
         // An expired server session must never authorize a new Play checkout.
         sessionToken = null
         accountHash = null
@@ -307,7 +307,7 @@ class CoinPriceCatalog(
         // Checkout needs a valid Play Games session and Play's product offer,
         // NOT an already-enabled paid-item wallet. Wallet spending has a
         // separate server kill switch and must not deadlock first-time purchases.
-        return !closed && stagingEnabled && client.isReady && sessionValid &&
+        return !closed && !playGames.hasChangedAccount() && stagingEnabled && client.isReady && sessionValid &&
             accountHash != null && checkoutReady && legacyOwnershipReady && !processing &&
             productDetails[productId]?.oneTimePurchaseOfferDetailsList
                 ?.firstOrNull()?.offerToken?.isNotBlank() == true
@@ -332,7 +332,7 @@ class CoinPriceCatalog(
             activity.runOnUiThread {
                 if (closed) return@runOnUiThread
                 processing = false
-                checkoutReady = approved && sessionValid && sessionToken == expectedSession
+                checkoutReady = approved && !playGames.hasChangedAccount() && sessionValid && sessionToken == expectedSession
                 if (!checkoutReady || !client.isReady ||
                     productDetails[productId] != detail) {
                     statusMessage = "Checkout paused: server verification unavailable."
@@ -359,7 +359,7 @@ class CoinPriceCatalog(
 
     /** Re-query after a restart and after returning from Play's purchase screen. */
     fun resumePendingPurchases() {
-        if (closed || !stagingEnabled || !client.isReady) return
+        if (closed || playGames.hasChangedAccount() || !stagingEnabled || !client.isReady) return
         if (!sessionValid) {
             ensureSession()
             return
@@ -377,7 +377,7 @@ class CoinPriceCatalog(
     }
 
     private fun handlePurchases(purchases: List<Purchase>) {
-        if (closed || !stagingEnabled || processing) return
+        if (closed || playGames.hasChangedAccount() || !stagingEnabled || processing) return
         val completed = purchases.filter {
             it.purchaseState == Purchase.PurchaseState.PURCHASED &&
                 it.products.size == 1 && it.products[0] in allowedIds
@@ -462,7 +462,7 @@ class CoinPriceCatalog(
     }
 
     fun refreshPaidWallet() {
-        if (closed || !stagingEnabled || paidWalletLoading) return
+        if (closed || playGames.hasChangedAccount() || !stagingEnabled || paidWalletLoading) return
         val session = sessionToken ?: run { ensureSession(); return }
         paidWalletLoading = true
         worker.execute {
@@ -479,7 +479,7 @@ class CoinPriceCatalog(
     fun buyPaidItem(itemId: String) {
         if (!sessionValid) { ensureSession(); return }
         val session = sessionToken ?: return
-        if (closed || !stagingEnabled || !legacyOwnershipReady || itemId !in allowedPaidItemIds ||
+        if (closed || playGames.hasChangedAccount() || !stagingEnabled || !legacyOwnershipReady || itemId !in allowedPaidItemIds ||
             paidWalletCoins == null || itemId in paidOwnedItemIds ||
             paidWalletLoading) return
         paidWalletLoading = true
