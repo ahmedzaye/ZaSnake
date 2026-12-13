@@ -120,17 +120,16 @@ jobs:
           print("v5 release manifest passed; unsigned bundle generated")
           PY
 
-      # Compile the explicitly opted-in internal billing variant as well.
-      # No signing, publishing, deployment or production billing activation.
-      - name: Compile internal billing-enabled v5 variant
+      # v6 publication policy: even an explicit opt-in may not enable billing
+      # in the release variant. No signing, publishing or deployment here.
+      - name: Verify release billing stays disabled
         shell: bash
         run: |
           set -euo pipefail
           gradle --no-daemon --stacktrace -PbillingIntegrationEnabled=true :app:compileReleaseKotlin
           config="app/build/generated/source/buildConfig/release/com/ahmedzayed/zasnake/BuildConfig.java"
           test -f "$config"
-          grep -Fq 'BILLING_INTEGRATION_ENABLED = true' "$config"
-          grep -Fq 'zasnake-billing-gateway-staging-a4wjdske6q-ew.a.run.app' "$config"
+          grep -Fq 'BILLING_INTEGRATION_ENABLED = false' "$config"
 
       # For verification only: unsigned artifacts MUST NOT be uploaded to Play.
       # Signing must use the developer's existing private Play upload key.
