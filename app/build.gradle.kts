@@ -63,6 +63,9 @@ android {
 
     buildTypes {
         release {
+            // Version 6 ships without IAP. Even an explicit Gradle opt-in must not
+            // enable paid checkout in the publishable release variant.
+            buildConfigField("boolean", "BILLING_INTEGRATION_ENABLED", "false")
             isMinifyEnabled = true
             isShrinkResources = true
 
